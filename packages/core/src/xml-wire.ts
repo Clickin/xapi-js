@@ -1,4 +1,4 @@
-import { decodeTypedCell, defaultType, emptyValue, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical, wireScalar, wireSize, wireType } from "./wire-common";
+import { decodeTypedCell, defaultType, emptyValue, fillCounter, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical, wireScalar, wireSize, wireType } from "./wire-common";
 import type { CanonicalCell, CanonicalColumn, CanonicalConstColumn, CanonicalDataset, CanonicalRow, CanonicalRowType, CanonicalValue, WireCodecOptions, WireProfile } from "./wire-types";
 import { WireCodecError } from "./wire-types";
 
@@ -286,6 +286,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
       }
     }
 
+    const fill = fillCounter(source.length);
     const datasetElements: XmlElement[] = [];
     for (let rootIndex = 0; rootIndex < root.children.length; rootIndex++) {
       const child = root.children[rootIndex];
@@ -355,6 +356,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
           const sourceRow = rows.children[rowIndex];
           if (typeof sourceRow === "string" || sourceRow.name !== "Row") continue;
           const type = rowType(sourceRow.attributes.type || "");
+          fill(columnById.size - sourceRow.children.length);
           const values: Record<string, CanonicalCell> = {};
           for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) values[dataset.columns[columnIndex].id] = { state: "null", lexical: undefined };
           for (let columnIndex = 0; columnIndex < dataset.constColumns.length; columnIndex++) {
@@ -381,6 +383,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
           let orgRow: CanonicalRow | null = null;
           const org = firstElement(sourceRow, "OrgRow");
           if (org && type === "U") {
+            fill(columnById.size - org.children.length);
             const saved: Record<string, CanonicalCell> = {};
             for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) saved[dataset.columns[columnIndex].id] = { state: "null" };
             for (let constantIndex = 0; constantIndex < dataset.constColumns.length; constantIndex++) {

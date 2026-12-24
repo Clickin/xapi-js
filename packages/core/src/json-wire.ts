@@ -1,4 +1,4 @@
-import { decodeTypedCell, defaultType, emptyValue, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical, wireScalar, wireSize, wireType } from "./wire-common";
+import { decodeTypedCell, defaultType, emptyValue, fillCounter, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical, wireScalar, wireSize, wireType } from "./wire-common";
 import type { CanonicalCell, CanonicalColumn, CanonicalDataset, CanonicalRowType, CanonicalValue, WireCodecOptions } from "./wire-types";
 import { WireCodecError } from "./wire-types";
 
@@ -203,6 +203,7 @@ export function decodeJsonWire(source: string, options: WireCodecOptions = {}): 
     }
     if ("Datasets" in root) {
       const datasets = asArray(root.Datasets, "Datasets");
+      const fill = fillCounter(source.length);
       for (let datasetIndex = 0; datasetIndex < datasets.length; datasetIndex++) {
         const item = asObject(datasets[datasetIndex], "Dataset");
         const dataset: CanonicalDataset = {
@@ -225,6 +226,7 @@ export function decodeJsonWire(source: string, options: WireCodecOptions = {}): 
               if (strict) throw new Error(`invalid _RowType_ ${JSON.stringify(rawType)}`);
               continue;
             }
+            fill(dataset.columns.length + dataset.constColumns.length - Object.keys(sourceRow).length);
             if (rawType === "O") {
               if (!dataset.rows.length || dataset.rows[dataset.rows.length - 1].type !== "U") {
                 if (strict) throw new Error("orphan original row");

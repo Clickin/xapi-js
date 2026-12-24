@@ -1,4 +1,4 @@
-import { defaultType, finishDecodedValue, normalizeForEncode, normalizeSourceCell, validateCanonical, wireSize } from "./wire-common";
+import { defaultType, fillCounter, finishDecodedValue, normalizeForEncode, normalizeSourceCell, validateCanonical, wireSize } from "./wire-common";
 import { formatJavaDate, javaDate } from "./java-scalar";
 import type { CanonicalCell, CanonicalDataset, CanonicalRow, CanonicalRowType, CanonicalValue } from "./wire-types";
 import { WireCodecError } from "./wire-types";
@@ -221,7 +221,7 @@ function binaryRowType(code: number): CanonicalRowType {
   }
 }
 
-function readDataset(reader: BinaryReader, value: CanonicalValue): void {
+function readDataset(reader: BinaryReader, value: CanonicalValue, fill: (cells: number) => void): void {
   if (reader.u16() !== VERSION) throw new Error("invalid PlatformBinary dataset version");
   const header = new BinaryReader(reader.take(reader.length()));
   const id = header.shortString();
@@ -279,6 +279,7 @@ function readDataset(reader: BinaryReader, value: CanonicalValue): void {
       orgRow = { type: "O", orgRow: null, values: saved };
     }
     if (row.remaining) throw new Error("trailing bytes in PlatformBinary row");
+    fill(constants.length);
     for (let index = 0; index < constants.length; index++) values[constants[index].id] = constants[index].cell;
     dataset.rows.push({ type, orgRow, values });
   }
@@ -292,14 +293,15 @@ export function decodeBinaryWire(bytes: Uint8Array, _profile: BinaryProfile): Ca
     if (!bytes.length) throw new Error("empty PlatformBinary payload");
     if (bytes.length > MAX_LENGTH) throw new Error("binary payload exceeds limit");
     const reader = new BinaryReader(bytes);
+    const fill = fillCounter(bytes.length);
     let mark = reader.u16();
     if (mark === VARIABLE_MARK) readVariables(reader, value);
-    else if (mark === DATASET_MARK) readDataset(reader, value);
+    else if (mark === DATASET_MARK) readDataset(reader, value, fill);
     else throw new Error(`invalid PlatformBinary mark 0x${mark.toString(16)}`);
     while (reader.remaining) {
       mark = reader.u16();
       if (mark !== DATASET_MARK) throw new Error("invalid PlatformBinary dataset mark");
-      readDataset(reader, value);
+      readDataset(reader, value, fill);
     }
     return finishDecodedValue(value);
   } catch (error) {
