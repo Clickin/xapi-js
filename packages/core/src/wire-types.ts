@@ -67,15 +67,6 @@ export interface CanonicalValue {
   wire?: Record<string, unknown>;
 }
 
-export interface WireLimits {
-  payloadBytes?: number;
-  datasets?: number;
-  rows?: number;
-  columns?: number;
-  scalarBytes?: number;
-  blobBytes?: number;
-}
-
 export interface WireCodecOptions {
   strict?: boolean;
   zlib?: boolean;
@@ -83,7 +74,6 @@ export interface WireCodecOptions {
   base64Whitespace?: boolean;
   ssvUnitSeparator?: string;
   ssvRecordSeparator?: string;
-  limits?: WireLimits;
 }
 export type XapiCodecSelection = WireProfile | {
   profile: WireProfile;

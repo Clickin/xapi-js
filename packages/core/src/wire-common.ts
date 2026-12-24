@@ -1,4 +1,4 @@
-import type { CanonicalCell, CanonicalDataset, CanonicalRow, CanonicalValue, SaveType, WireCodecOptions } from "./wire-types";
+import type { CanonicalCell, CanonicalDataset, CanonicalRow, CanonicalValue, SaveType } from "./wire-types";
 import { WireCodecError } from "./wire-types";
 import { javaBigDecimal, javaDateLexical, javaFloating, javaInteger, sourceBoolean } from "./java-scalar";
 
@@ -281,31 +281,6 @@ export function fillCounter(sourceLength: number): (cells: number) => void {
     if (cells > 0) remaining -= cells;
     if (remaining < 0) throw new WireCodecError("limit-exceeded", "too many omitted cells for the payload size", "value.datasets");
   };
-}
-
-export function checkLimits(value: CanonicalValue, options: WireCodecOptions, payloadBytes = -1): void {
-  const limits = options.limits;
-  if (!limits) return;
-  if (limits.payloadBytes !== undefined && payloadBytes > limits.payloadBytes) throw new WireCodecError("limit-exceeded", "payload exceeds configured limit", "input.data");
-  if (limits.datasets !== undefined && value.datasets.length > limits.datasets) throw new WireCodecError("limit-exceeded", "dataset limit exceeded", "value.datasets");
-  for (let datasetIndex = 0; datasetIndex < value.datasets.length; datasetIndex++) {
-    const dataset = value.datasets[datasetIndex];
-    if (limits.columns !== undefined && dataset.columns.length + dataset.constColumns.length > limits.columns) throw new WireCodecError("limit-exceeded", "column limit exceeded", `value.datasets[${datasetIndex}].columns`);
-    if (limits.rows !== undefined && dataset.rows.length > limits.rows) throw new WireCodecError("limit-exceeded", "row limit exceeded", `value.datasets[${datasetIndex}].rows`);
-    for (let rowIndex = 0; rowIndex < dataset.rows.length; rowIndex++) {
-      const row = dataset.rows[rowIndex];
-      for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) {
-        const column = dataset.columns[columnIndex];
-        const cell = row.values[column.id];
-        if (!cell) continue;
-        const lexical = cell.lexical || "";
-        const path = `value.datasets[${datasetIndex}].rows[${rowIndex}].values.${column.id}`;
-        if (limits.scalarBytes !== undefined && UTF8_ENCODER.encode(lexical).length > limits.scalarBytes) throw new WireCodecError("limit-exceeded", "scalar limit exceeded", path);
-        const type = defaultType(column.type);
-        if (limits.blobBytes !== undefined && cell.state === "value" && (type === "BLOB" || type === "FILE") && atob(lexical).length > limits.blobBytes) throw new WireCodecError("limit-exceeded", "blob limit exceeded", path);
-      }
-    }
-  }
 }
 
 function validDecodeBase64(value: string): boolean {

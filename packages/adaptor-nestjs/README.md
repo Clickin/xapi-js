@@ -92,4 +92,4 @@ new XapiResponseInterceptor({ codec: "xplatform-ssv" });
 
 schema를 생략하면 handler는 `XapiRoot`를 받고 반환해야 합니다. schema를 지정하면 plain object와 `XapiRoot` 변환을 interceptor가 수행합니다.
 
-`options`의 `zlib`, `strict`, `limits`, Base64 정책은 `@xapi-js/core`의 `WireCodecOptions`와 동일합니다.
+`options`의 `zlib`, `strict`, Base64 정책은 `@xapi-js/core`의 `WireCodecOptions`와 동일합니다.
