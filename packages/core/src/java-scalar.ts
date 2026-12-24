@@ -8,9 +8,9 @@
 
 const JAVA_INTEGER = /^[+-]?\d+$/;
 const JAVA_HEX_INT = /^[+-]?[0-9a-fA-F]+$/;
-const JAVA_BIG_DECIMAL = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/;
-const JAVA_DOUBLE = /^[+-]?(?:NaN|Infinity|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?)$/;
-const JAVA_HEX_DOUBLE = /^([+-]?)0[xX]([0-9a-fA-F]+\.?[0-9a-fA-F]*|\.[0-9a-fA-F]+)[pP]([+-]?\d+)[fFdD]?$/;
+const JAVA_BIG_DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const JAVA_DOUBLE = /^[+-]?(?:NaN|Infinity|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?[fFdD]?)$/;
+const JAVA_HEX_DOUBLE = /^([+-]?)0[xX]([0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP]([+-]?\d+)[fFdD]?$/;
 
 function removeGroupingSeparator(value: string): string {
   return value.replace(/,/g, "");
@@ -75,6 +75,9 @@ export function javaInteger(source: string, bits: 32 | 64): string {
   const decimal = parseJavaBigDecimal(value);
   if (!decimal) return "0";
   // BigDecimal.intValue/longValue: truncate toward zero, keep the low bits.
+  // 10^64 and above has no low 64 bits, and a scale beyond the digits leaves
+  // nothing, so a hostile exponent never reaches the power.
+  if (decimal.scale <= -64 || decimal.scale > value.length) return "0";
   let integer = decimal.unscaled;
   if (decimal.scale > 0) integer /= 10n ** BigInt(decimal.scale);
   else if (decimal.scale < 0) integer *= 10n ** BigInt(-decimal.scale);
