@@ -178,3 +178,41 @@ describe("XapiRoot wire bridge", () => {
     });
   });
 });
+
+describe("rows that omit columns", () => {
+  const list = (count: number, item: (index: number) => string, separator = "") => Array.from({ length: count }, (_, index) => item(index)).join(separator);
+  const documents = {
+    "nexacro-xml-4000": (columns: number, rows: number) => `<Root xmlns="http://www.nexacroplatform.com/platform/dataset"><Dataset id="d"><ColumnInfo>${list(columns, (i) => `<Column id="c${i}" type="STRING"/>`)}</ColumnInfo><Rows>${"<Row/>".repeat(rows)}</Rows></Dataset></Root>`,
+    "nexacro-json-1.0": (columns: number, rows: number) => `{"version":"1.0","Datasets":[{"id":"d","ColumnInfo":{"Column":[${list(columns, (i) => `{"id":"c${i}"}`, ",")}]},"Rows":[${list(rows, () => "{}", ",")}]}]}`,
+    "nexacro-ssv": (columns: number, rows: number) => `SSV:utf-8\x1eDataset:d\x1e_RowType_\x1f${list(columns, (i) => `c${i}`, "\x1f")}\x1e${"N\x1e".repeat(rows)}\x1e`,
+  } as const;
+
+  for (const profile of Object.keys(documents) as Array<keyof typeof documents>) {
+    it(`bounds the cells filled in for ${profile}`, () => {
+      const encode = (columns: number, rows: number) => new TextEncoder().encode(documents[profile](columns, rows));
+      const rows = decodeWire(encode(100, 100), profile).datasets[0].rows;
+      expect(rows).toHaveLength(100);
+      expect(Object.keys(rows[99].values)).toHaveLength(100);
+      expect(() => decodeWire(encode(2000, 2000), profile)).toThrowError(expect.objectContaining({ class: "limit-exceeded" }));
+    });
+  }
+
+  it("bounds the constants repeated for each binary row", () => {
+    const encode = (constants: number, rows: number) => encodeWire({
+      parameters: [],
+      datasets: [{
+        id: "d",
+        columns: [{ id: "a", type: "INT", index: 0 }],
+        constColumns: Array.from({ length: constants }, (_, index) => ({ id: `k${index}`, type: "INT", value: { state: "value", lexical: "1" } })),
+        rows: Array.from({ length: rows }, () => ({ type: "N", values: {} })),
+      }],
+    }, "nexacro-binary-5000");
+    expect(decodeWire(encode(10, 10), "nexacro-binary-5000").datasets[0].rows[9].values.k9).toEqual({ state: "value", lexical: "1" });
+    expect(() => decodeWire(encode(2000, 2000), "nexacro-binary-5000")).toThrowError(expect.objectContaining({ class: "limit-exceeded" }));
+  });
+
+  it("keeps the last value of a repeated SSV parameter at the end", () => {
+    const value = decodeWire(new TextEncoder().encode("SSV:utf-8\x1ea=1\x1fb=2\x1ea=3\x1e"), "nexacro-ssv");
+    expect(value.parameters.map(({ id, lexical }) => [id, lexical])).toEqual([["b", "2"], ["a", "3"]]);
+  });
+});

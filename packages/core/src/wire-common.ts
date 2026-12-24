@@ -269,6 +269,20 @@ export function validateCanonical(value: CanonicalValue, allowBinaryInternalPara
   }
 }
 
+/**
+ * Counts the cells a decoder adds for columns a row leaves out. Without a
+ * bound, a small payload with many columns and many empty rows needs
+ * rows x columns memory. The payload length is allowed on top, so large
+ * documents that carry real data keep decoding.
+ */
+export function fillCounter(sourceLength: number): (cells: number) => void {
+  let remaining = 2_000_000 + sourceLength;
+  return (cells) => {
+    if (cells > 0) remaining -= cells;
+    if (remaining < 0) throw new WireCodecError("limit-exceeded", "too many omitted cells for the payload size", "value.datasets");
+  };
+}
+
 export function checkLimits(value: CanonicalValue, options: WireCodecOptions, payloadBytes = -1): void {
   const limits = options.limits;
   if (!limits) return;

@@ -1,5 +1,5 @@
-import { decodeTypedCell, defaultType, emptyValue, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical } from "./wire-common";
-import type { CanonicalCell, CanonicalDataset, CanonicalRowType, CanonicalValue, WireCodecOptions } from "./wire-types";
+import { decodeTypedCell, defaultType, emptyValue, fillCounter, finishDecodedValue, isKnownType, normalizeForEncode, textBlobCell, validateCanonical } from "./wire-common";
+import type { CanonicalCell, CanonicalDataset, CanonicalParameter, CanonicalRowType, CanonicalValue, WireCodecOptions } from "./wire-types";
 import { WireCodecError } from "./wire-types";
 
 const RECORD_SEPARATOR = "\x1e";
@@ -77,7 +77,7 @@ function parseTypedName(header: string): { id: string; type: string; size: strin
   return { id, type, size };
 }
 
-function parseDataset(records: string[], start: number, profile: SsvProfile, unit: string): { dataset: CanonicalDataset; next: number } {
+function parseDataset(records: string[], start: number, profile: SsvProfile, unit: string, fill: (cells: number) => void): { dataset: CanonicalDataset; next: number } {
   const id = records[start].slice("Dataset:".length);
   if (!id) throw new Error("empty SSV dataset id");
   const dataset: CanonicalDataset = { id, columns: [], constColumns: [], rows: [] };
@@ -115,6 +115,7 @@ function parseDataset(records: string[], start: number, profile: SsvProfile, uni
     const fields = record.split(unit);
     const rowType = fields[0] as CanonicalRowType;
     if (!/^[NIUDO]$/.test(rowType) || !dataset.columns.length) continue;
+    fill(Math.max(0, dataset.columns.length + 1 - fields.length) + constants.length);
     const values: Record<string, CanonicalCell> = {};
     for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) {
       const column = dataset.columns[columnIndex];
@@ -144,12 +145,14 @@ export function decodeSsvWire(bytes: Uint8Array, profile: SsvProfile, options: W
     const header = records[0];
     const value: CanonicalValue = { parameters: [], datasets: [], saveType: undefined, wire: undefined };
     if (header !== "SSV" && !header.startsWith("SSV:")) return value;
+    const fill = fillCounter(source.length);
+    const parameters = new Map<string, CanonicalParameter>();
     let index = 1;
     while (index < records.length) {
       const record = records[index];
       if (!record) { index++; continue; }
       if (record.startsWith("Dataset:")) {
-        const parsed = parseDataset(records, index, profile, UNIT_SEPARATOR);
+        const parsed = parseDataset(records, index, profile, UNIT_SEPARATOR, fill);
         value.datasets.push(parsed.dataset);
         index = parsed.next;
         continue;
@@ -167,15 +170,13 @@ export function decodeSsvWire(bytes: Uint8Array, profile: SsvProfile, options: W
         if (raw.state === "null" && numericParameter(type)) raw = { state: "empty", lexical: "" };
         const cell = typedCell(raw, type, profile, true);
         const parameter = { id: header.id, type, state: cell.state, lexical: cell.lexical };
-        let previous = -1;
-        for (let parameterIndex = 0; parameterIndex < value.parameters.length; parameterIndex++) {
-          if (value.parameters[parameterIndex].id === header.id) { previous = parameterIndex; break; }
-        }
-        if (previous >= 0) value.parameters.splice(previous, 1);
-        value.parameters.push(parameter);
+        // A repeated parameter moves to the end.
+        parameters.delete(header.id);
+        parameters.set(header.id, parameter);
       }
       index++;
     }
+    value.parameters = Array.from(parameters.values());
     return finishDecodedValue(value);
   } catch (error) {
     if (error instanceof WireCodecError) throw error;
