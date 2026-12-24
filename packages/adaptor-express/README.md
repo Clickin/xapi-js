@@ -82,7 +82,7 @@ app.post("/xapi", xapiExpress(operationWithoutCodec, handler, {
 operation의 codec이 있으면 adapter option보다 우선합니다. codec 객체에는 다음 필드를 지정할 수 있습니다.
 
 - `profile`: `WireProfile`
-- `options`: `WireCodecOptions` (`zlib`, `strict`, `limits` 등)
+- `options`: `WireCodecOptions` (`zlib`, `strict` 등)
 - `contentType`: 기본 media type을 서버 계약에 맞게 재정의
 
 기본 media type은 XML `application/xml`, JSON `application/json`, SSV `application/x-ssv`, Binary `application/octet-stream`입니다.

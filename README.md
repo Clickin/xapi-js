@@ -14,7 +14,6 @@ XML만 지원하는 단순 파서에 그치지 않고, X-API 호환 wire profile
 - Nexacro JSON 1.0, Nexacro XML 4000, XPlatform XML 4000/5000, Nexacro/XPlatform SSV, Nexacro/XPlatform Binary 5000 지원
 - `Uint8Array` 기반 인코딩·디코딩
 - zlib deflate/inflate transport
-- payload, Dataset, row, column, scalar, BLOB 크기 제한
 - `WireCodecError`의 오류 분류와 경로 정보
 
 ## 패키지
@@ -576,7 +575,7 @@ const bytes = encodeWire(canonicalValue, "nexacro-json-1.0");
 const value = decodeWire(bytes, "nexacro-json-1.0");
 ```
 
-## 7. 옵션과 보안 제한
+## 7. 옵션
 
 ```ts
 import type { WireCodecOptions } from "@xapi-js/core";
@@ -585,14 +584,6 @@ const options: WireCodecOptions = {
   strict: true,
   zlib: false,
   base64Whitespace: false,
-  limits: {
-    payloadBytes: 10 * 1024 * 1024,
-    datasets: 100,
-    rows: 100_000,
-    columns: 1_000,
-    scalarBytes: 1 * 1024 * 1024,
-    blobBytes: 10 * 1024 * 1024,
-  },
 };
 ```
 
@@ -600,14 +591,6 @@ const options: WireCodecOptions = {
 - `zlib`: encode 시 deflate하고 marker를 붙입니다. decode 시 marker가 있으면 inflate합니다.
 - `base64Whitespace`: Base64 값의 공백 처리 정책입니다.
 - `preserveRowState`: encode 시 `saveType`이 없으면 ALL로 써서 행 상태, original row, 삭제 행을 보냅니다. decode 시 `false`이면 original row를 버립니다.
-- `limits.payloadBytes`: 입력 payload 최대 크기
-- `limits.datasets`: Dataset 개수
-- `limits.rows`: Dataset row 개수
-- `limits.columns`: Dataset column과 const column 개수
-- `limits.scalarBytes`: scalar lexical 값의 UTF-8 크기
-- `limits.blobBytes`: BLOB·FILE의 디코딩 전 크기 제한
-
-외부에서 받은 payload를 디코딩할 때는 limits를 지정하는 것을 권장합니다. 압축 payload를 사용하는 경우에도 압축 해제 후 실제 데이터 크기를 고려해 제한을 설정해야 합니다.
 
 ## 8. 오류 처리
 
@@ -615,9 +598,7 @@ const options: WireCodecOptions = {
 import { WireCodecError, decodeWire } from "@xapi-js/core";
 
 try {
-  const value = decodeWire(inputBytes, "nexacro-json-1.0", {
-    limits: { payloadBytes: 10 * 1024 * 1024 },
-  });
+  const value = decodeWire(inputBytes, "nexacro-json-1.0");
 } catch (error) {
   if (error instanceof WireCodecError) {
     console.error(error.class); // malformed-input, limit-exceeded 등
@@ -634,7 +615,7 @@ try {
 - `unsupported-profile`: 지원하지 않는 profile
 - `malformed-input`: 형식이 깨진 입력
 - `invalid-value`: 값 또는 타입이 잘못됨
-- `limit-exceeded`: 설정한 크기·개수 제한 초과
+- `limit-exceeded`: payload 크기에 비해 행에서 생략된 셀이 너무 많음
 - `internal`: 내부 처리 오류
 
 오류의 `path`가 제공되면 `value.datasets[0].rows[3].values.amount`처럼 문제 위치를 함께 확인할 수 있습니다.

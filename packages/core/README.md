@@ -90,7 +90,7 @@ const result = roundtripWire(bytes, "nexacro-ssv");
 - `nexacro-binary-5000`
 - `xplatform-binary-5000`
 
-`WireCodecOptions`에는 `strict`, `zlib`, `base64Whitespace`, SSV 정책, payload·row·column·BLOB limits가 있습니다. zlib encode 결과에는 `0xFF 0xAD` transport marker가 붙고, decode 시 marker가 있으면 자동으로 inflate합니다.
+`WireCodecOptions`에는 `strict`, `zlib`, `base64Whitespace`, SSV 정책이 있습니다. zlib encode 결과에는 `0xFF 0xAD` transport marker가 붙고, decode 시 marker가 있으면 자동으로 inflate합니다.
 
 ## 저수준 Dataset API
 

@@ -74,6 +74,6 @@ app.post("/xapi", xapiHono(operationWithoutCodec, handler, {
 }));
 ```
 
-operation에 지정한 codec은 adapter option보다 우선합니다. codec 옵션의 `zlib`, `strict`, `limits` 등은 `@xapi-js/core`의 `WireCodecOptions`와 동일합니다.
+operation에 지정한 codec은 adapter option보다 우선합니다. codec 옵션의 `zlib`, `strict` 등은 `@xapi-js/core`의 `WireCodecOptions`와 동일합니다.
 
 잘못된 Content-Type은 `415` 응답을 반환합니다. 서버가 기본 media type과 다른 값을 사용하면 codec 객체의 `contentType`을 지정하십시오.
