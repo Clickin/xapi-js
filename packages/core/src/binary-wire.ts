@@ -14,13 +14,16 @@ type BinaryProfile = "nexacro-binary-5000" | "xplatform-binary-5000";
 
 class BinaryReader {
   private offset = 0;
-  constructor(private readonly bytes: Uint8Array) {}
+  private readonly view: DataView;
+  constructor(private readonly bytes: Uint8Array) {
+    this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
 
   get remaining(): number { return this.bytes.length - this.offset; }
 
   u16(): number {
     if (this.remaining < 2) throw new Error("truncated PlatformBinary value");
-    const value = new DataView(this.bytes.buffer, this.bytes.byteOffset + this.offset, 2).getUint16(0, false);
+    const value = this.view.getUint16(this.offset, false);
     this.offset += 2;
     return value;
   }
@@ -32,14 +35,14 @@ class BinaryReader {
 
   i32(): number {
     if (this.remaining < 4) throw new Error("truncated PlatformBinary integer");
-    const value = new DataView(this.bytes.buffer, this.bytes.byteOffset + this.offset, 4).getInt32(0, false);
+    const value = this.view.getInt32(this.offset, false);
     this.offset += 4;
     return value;
   }
 
   f64(): number {
     if (this.remaining < 8) throw new Error("truncated PlatformBinary float");
-    const value = new DataView(this.bytes.buffer, this.bytes.byteOffset + this.offset, 8).getFloat64(0, false);
+    const value = this.view.getFloat64(this.offset, false);
     this.offset += 8;
     return value;
   }
@@ -109,6 +112,11 @@ class BinaryWriter {
     if (bytes.length > 32767) throw new Error("binary string exceeds short length");
     this.u16(bytes.length);
     this.write(bytes);
+  }
+  flushTo(writer: BinaryWriter): void {
+    writer.length(this.offset);
+    writer.write(this.bytes.subarray(0, this.offset));
+    this.offset = 0;
   }
   result(): Uint8Array { return this.bytes.slice(0, this.offset); }
 }
@@ -490,11 +498,9 @@ function writeDataset(writer: BinaryWriter, dataset: CanonicalDataset): void {
     // writes them converted to the column type.
     writeTypedValue(constants, column.type, constCell(column.type, column.value));
   }
-  const constantBytes = constants.result();
   header.u16(VARIABLE_MARK);
   header.u16(VERSION);
-  header.length(constantBytes.length);
-  header.write(constantBytes);
+  constants.flushTo(header);
   header.u16(dataset.columns.length);
   for (let index = 0; index < dataset.columns.length; index++) {
     const column = dataset.columns[index];
@@ -505,14 +511,12 @@ function writeDataset(writer: BinaryWriter, dataset: CanonicalDataset): void {
     header.u16(sum ? 0x6000 : 1);
     if (sum) header.shortString(column.sumtext || "");
   }
-  const headerBytes = header.result();
   writer.u16(DATASET_MARK);
   writer.u16(VERSION);
-  writer.length(headerBytes.length);
-  writer.write(headerBytes);
+  header.flushTo(writer);
+  const body = header;
   for (let rowIndex = 0; rowIndex < dataset.rows.length; rowIndex++) {
     const row = dataset.rows[rowIndex];
-    const body = new BinaryWriter();
     body.u16(rowCode(row.type));
     body.u16(dataset.columns.length);
     for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) {
@@ -528,9 +532,7 @@ function writeDataset(writer: BinaryWriter, dataset: CanonicalDataset): void {
         }
       }
     }
-    const bytes = body.result();
-    writer.length(bytes.length);
-    writer.write(bytes);
+    body.flushTo(writer);
   }
   writer.u32(0);
 }
@@ -549,11 +551,9 @@ export function encodeBinaryWire(source: CanonicalValue, _profile: BinaryProfile
       block.shortString(parameter.id);
       writeTypedValue(block, parameter.type, primitiveNullAsZero(parameter.type, parameter));
     }
-    const bytes = block.result();
     writer.u16(VARIABLE_MARK);
     writer.u16(VERSION);
-    writer.length(bytes.length);
-    writer.write(bytes);
+    block.flushTo(writer);
   }
   for (let index = 0; index < value.datasets.length; index++) writeDataset(writer, value.datasets[index]);
   return writer.result();

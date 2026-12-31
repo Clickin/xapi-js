@@ -19,7 +19,8 @@ export function emptyValue(): CanonicalValue {
 }
 
 export function defaultType(type?: string): string {
-  return (type || "STRING").toUpperCase().replace(/_/g, "");
+  const upper = (type || "STRING").toUpperCase();
+  return upper.indexOf("_") < 0 ? upper : upper.replace(/_/g, "");
 }
 
 export function isKnownType(type?: string): boolean {
@@ -159,18 +160,15 @@ export function normalizeForEncode(value: CanonicalValue): CanonicalValue {
         encoding: column.encoding,
       };
     }
-    const rows = new Array(dataset.rows.length);
-    for (let index = 0; index < dataset.rows.length; index++) rows[index] = normalizedRow(dataset.rows[index], dataset.columns);
     datasets[datasetIndex] = {
       id: dataset.id,
       columns: dataset.columns,
       constColumns,
-      rows,
-      saveType: dataset.saveType,
+      rows: selectedRows(dataset, value.saveType, true),
       wire: dataset.wire,
     };
   }
-  return applySaveTypes({ parameters, datasets, saveType: value.saveType, wire: value.wire });
+  return { parameters, datasets, wire: value.wire };
 }
 
 /**
@@ -182,12 +180,12 @@ export function normalizeForEncode(value: CanonicalValue): CanonicalValue {
  * a value it leaves out keeps the original value; written with its original
  * row but without a known one, it gets an empty one.
  */
-function selectedRows(dataset: CanonicalDataset, rootSaveType: SaveType | undefined): CanonicalRow[] {
+function selectedRows(dataset: CanonicalDataset, rootSaveType: SaveType | undefined, normalize = false): CanonicalRow[] {
   const saveType = dataset.saveType || rootSaveType || 2;
   const live: CanonicalRow[] = [];
   const removed: CanonicalRow[] = [];
   for (let index = 0; index < dataset.rows.length; index++) {
-    const source = dataset.rows[index];
+    const source = normalize ? normalizedRow(dataset.rows[index], dataset.columns) : dataset.rows[index];
     const type = ((source.type || "N").toUpperCase() || "N") as CanonicalRow["type"];
     if (type === "O") continue;
     if (type === "D") {
@@ -201,7 +199,7 @@ function selectedRows(dataset: CanonicalDataset, rootSaveType: SaveType | undefi
     else if (type === "U") live.push({ type, orgRow: source.orgRow || { type: "O", orgRow: null, values: {} }, values });
     else live.push({ type, orgRow: null, values });
   }
-  return live.concat(removed);
+  return removed.length ? live.concat(removed) : live;
 }
 
 export function applySaveTypes(value: CanonicalValue): CanonicalValue {
@@ -229,9 +227,8 @@ function validBase64(value: string): boolean {
   }
 }
 
-function validateCell(type: string, cell: CanonicalCell, path: string): void {
-  const normalized = defaultType(type);
-  if ((cell.state === "value" || cell.state === "empty") && (normalized === "BLOB" || normalized === "FILE") && !validBase64(cell.lexical || "")) {
+function validateBlob(cell: CanonicalCell, path: string): void {
+  if ((cell.state === "value" || cell.state === "empty") && !validBase64(cell.lexical || "")) {
     throw new WireCodecError("invalid-value", "invalid base64 BLOB value", path);
   }
 }
@@ -240,30 +237,36 @@ export function validateCanonical(value: CanonicalValue, allowBinaryInternalPara
   if ((value.saveType || 0) < 0 || (value.saveType || 0) > 5) throw new WireCodecError("invalid-value", `invalid root saveType ${value.saveType}`, "value");
   for (let parameterIndex = 0; parameterIndex < value.parameters.length; parameterIndex++) {
     const parameter = value.parameters[parameterIndex];
-    if (!isKnownType(parameter.type)) throw new WireCodecError("invalid-value", `unsupported parameter type ${parameter.type}`, "value");
-    if (!allowBinaryInternalParameters && ["DATASET", "INVALID"].includes(defaultType(parameter.type))) throw new WireCodecError("invalid-value", `unsupported public parameter type ${parameter.type}`, "value");
-    validateCell(parameter.type, parameter, `value.parameters[${parameterIndex}]`);
+    const type = defaultType(parameter.type);
+    if (KNOWN_TYPES[type] !== true) throw new WireCodecError("invalid-value", `unsupported parameter type ${parameter.type}`, "value");
+    if (!allowBinaryInternalParameters && (type === "DATASET" || type === "INVALID")) throw new WireCodecError("invalid-value", `unsupported public parameter type ${parameter.type}`, "value");
+    if (type === "BLOB" || type === "FILE") validateBlob(parameter, `value.parameters[${parameterIndex}]`);
   }
   for (let datasetIndex = 0; datasetIndex < value.datasets.length; datasetIndex++) {
     const dataset = value.datasets[datasetIndex];
     if ((dataset.saveType || 0) < 0 || (dataset.saveType || 0) > 5) throw new WireCodecError("invalid-value", `invalid dataset saveType ${dataset.saveType}`, "value");
     for (let columnIndex = 0; columnIndex < dataset.constColumns.length; columnIndex++) {
       const column = dataset.constColumns[columnIndex];
-      if (!isKnownType(column.type)) throw new WireCodecError("invalid-value", `unsupported constant column type ${column.type}`, "value");
-      if (["DATASET", "INVALID"].includes(defaultType(column.type))) throw new WireCodecError("invalid-value", `unsupported public constant column type ${column.type}`, "value");
-      if (column.value) validateCell(column.type, column.value, `value.datasets[${datasetIndex}].constColumns[${columnIndex}]`);
+      const type = defaultType(column.type);
+      if (KNOWN_TYPES[type] !== true) throw new WireCodecError("invalid-value", `unsupported constant column type ${column.type}`, "value");
+      if (type === "DATASET" || type === "INVALID") throw new WireCodecError("invalid-value", `unsupported public constant column type ${column.type}`, "value");
+      if (column.value && (type === "BLOB" || type === "FILE")) validateBlob(column.value, `value.datasets[${datasetIndex}].constColumns[${columnIndex}]`);
     }
+    let blobIds: string[] | undefined;
     for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) {
       const column = dataset.columns[columnIndex];
-      if (!isKnownType(column.type)) throw new WireCodecError("invalid-value", `unsupported column type ${column.type}`, "value");
-      if (["DATASET", "INVALID"].includes(defaultType(column.type))) throw new WireCodecError("invalid-value", `unsupported public column type ${column.type}`, "value");
+      const type = defaultType(column.type);
+      if (KNOWN_TYPES[type] !== true) throw new WireCodecError("invalid-value", `unsupported column type ${column.type}`, "value");
+      if (type === "DATASET" || type === "INVALID") throw new WireCodecError("invalid-value", `unsupported public column type ${column.type}`, "value");
+      if (type === "BLOB" || type === "FILE") (blobIds ??= []).push(column.id);
     }
+    if (!blobIds) continue;
     for (let rowIndex = 0; rowIndex < dataset.rows.length; rowIndex++) {
       const row = dataset.rows[rowIndex];
-      for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) {
-        const column = dataset.columns[columnIndex];
-        const cell = row.values[column.id];
-        if (cell) validateCell(column.type, cell, `value.datasets[${datasetIndex}].rows[${rowIndex}].values.${column.id}`);
+      for (let columnIndex = 0; columnIndex < blobIds.length; columnIndex++) {
+        const id = blobIds[columnIndex];
+        const cell = row.values[id];
+        if (cell) validateBlob(cell, `value.datasets[${datasetIndex}].rows[${rowIndex}].values.${id}`);
       }
     }
   }

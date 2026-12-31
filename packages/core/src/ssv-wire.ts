@@ -28,6 +28,7 @@ function parsedCell(source: string, profile: SsvProfile): CanonicalCell {
  * XPLATFORM SSV BLOB, keep the bytes of the text itself.
  */
 function typedCell(cell: CanonicalCell, type: string, profile: SsvProfile, parameter: boolean): CanonicalCell {
+  if (type === "STRING") return cell;
   if ((type === "BLOB" || type === "FILE") && (parameter || profile === "xplatform-ssv")) return textBlobCell(cell);
   return decodeTypedCell(cell, type);
 }

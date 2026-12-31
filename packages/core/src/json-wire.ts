@@ -101,16 +101,16 @@ class LexicalJsonParser {
     const start = this.position++;
     let escaped = false;
     while (this.position < this.source.length) {
-      const character = this.source[this.position++];
-      if (character === '"') {
+      const code = this.source.charCodeAt(this.position++);
+      if (code === 34) {
         if (!escaped) return this.source.slice(start + 1, this.position - 1);
         const token = this.source.slice(start, this.position);
         try { return JSON.parse(token) as string; } catch { throw new Error("invalid JSON string"); }
       }
-      if (character === "\\") {
+      if (code === 92) {
         escaped = true;
         this.position++;
-      } else if (character < " ") throw new Error("unescaped control character in JSON string");
+      } else if (code < 32) throw new Error("unescaped control character in JSON string");
     }
     throw new Error("unterminated JSON string");
   }
@@ -147,7 +147,8 @@ function rawCell(value: JsonValue | undefined, exists: boolean): CanonicalCell {
 
 /** A column value converted as the driver's typed setter does (BLOB text is base64-decoded). */
 function typedCell(value: JsonValue | undefined, exists: boolean, type: string): CanonicalCell {
-  return decodeTypedCell(rawCell(value, exists), type);
+  const cell = rawCell(value, exists);
+  return type === "STRING" ? cell : decodeTypedCell(cell, type);
 }
 
 function decodedType(type: string): string {
@@ -285,31 +286,38 @@ function javaHash(value: string): number {
   return (hash ^ (hash >>> 16)) >>> 0;
 }
 
+const JSON_SPECIAL = /["\\/\x00-\x1f\x7f-\x9f\u2000-\u20ff]/;
+
 /**
  * Escapes like json-simple's JSONValue.escape, which the Nexacro driver uses:
  * '/' is escaped, U+0000-U+001F, U+007F-U+009F and U+2000-U+20FF become
  * an upper-case \uXXXX, nothing else is.
  */
 function jsonString(value: string): string {
+  if (!JSON_SPECIAL.test(value)) return `"${value}"`;
   let out = '"';
+  let start = 0;
   for (let index = 0; index < value.length; index++) {
     const character = value[index];
     const code = value.charCodeAt(index);
+    let escape: string;
     switch (character) {
-      case '"': out += '\\"'; break;
-      case "\\": out += "\\\\"; break;
-      case "\b": out += "\\b"; break;
-      case "\f": out += "\\f"; break;
-      case "\n": out += "\\n"; break;
-      case "\r": out += "\\r"; break;
-      case "\t": out += "\\t"; break;
-      case "/": out += "\\/"; break;
+      case '"': escape = '\\"'; break;
+      case "\\": escape = "\\\\"; break;
+      case "\b": escape = "\\b"; break;
+      case "\f": escape = "\\f"; break;
+      case "\n": escape = "\\n"; break;
+      case "\r": escape = "\\r"; break;
+      case "\t": escape = "\\t"; break;
+      case "/": escape = "\\/"; break;
       default:
-        if (code <= 0x1f || code >= 0x7f && code <= 0x9f || code >= 0x2000 && code <= 0x20ff) out += `\\u${code.toString(16).toUpperCase().padStart(4, "0")}`;
-        else out += character;
+        if (code <= 0x1f || code >= 0x7f && code <= 0x9f || code >= 0x2000 && code <= 0x20ff) escape = `\\u${code.toString(16).toUpperCase().padStart(4, "0")}`;
+        else continue;
     }
+    out += value.slice(start, index) + escape;
+    start = index + 1;
   }
-  return `${out}"`;
+  return out + value.slice(start) + '"';
 }
 
 function javaObject(entries: JavaEntry[]): JavaObject {
@@ -330,22 +338,19 @@ function serializeJava(value: JavaValue): string {
   let capacity = 16;
   while (value.entries.length > capacity * 0.75) capacity *= 2;
   const count = value.entries.length;
-  const ordered = new Array<JavaEntry>(count);
+  const ordered = value.entries;
   const buckets = new Uint32Array(count);
-  const originalIndexes = new Uint32Array(count);
   for (let index = 0; index < count; index++) {
-    const entry = value.entries[index];
+    const entry = ordered[index];
     const bucket = javaHash(entry[0]) & (capacity - 1);
     let insertion = index;
-    while (insertion > 0 && (buckets[insertion - 1] > bucket || buckets[insertion - 1] === bucket && originalIndexes[insertion - 1] > index)) {
+    while (insertion > 0 && buckets[insertion - 1] > bucket) {
       ordered[insertion] = ordered[insertion - 1];
       buckets[insertion] = buckets[insertion - 1];
-      originalIndexes[insertion] = originalIndexes[insertion - 1];
       insertion--;
     }
     ordered[insertion] = entry;
     buckets[insertion] = bucket;
-    originalIndexes[insertion] = index;
   }
   let output = "{";
   for (let index = 0; index < count; index++) {

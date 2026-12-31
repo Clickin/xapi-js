@@ -59,6 +59,76 @@ describe("XapiRoot wire bridge", () => {
   });
 
 
+  it("keeps XML text segments and escapes each profile's whitespace", () => {
+    const xml = '<Root><Dataset id="d"><ColumnInfo><Column id="a"/></ColumnInfo><Rows><Row><Col id="a">가😀<![CDATA[<>&]]><!-- skip --><b> x</b>\t\n&#13;&quot;&apos;end</Col></Row></Rows></Dataset></Root>';
+    const value = decodeWire(new TextEncoder().encode(xml), "xplatform-xml-5000");
+    expect(value.datasets[0].rows[0].values.a.lexical).toBe("가😀<>& x\t\n\r\"'end");
+    const encode = (profile: "xplatform-xml-5000" | "nexacro-xml-4000") => new TextDecoder().decode(encodeWire(value, profile));
+    expect(encode("xplatform-xml-5000")).toContain("가😀&lt;&gt;&amp;&#32;x&#9;&#10;&#13;&quot;&apos;end");
+    expect(encode("nexacro-xml-4000")).toContain("가😀&lt;&gt;&amp; x\t\n\r&quot;&apos;end");
+    value.datasets[0].rows[0].values.a.lexical = "ok\x01";
+    expect(() => encode("nexacro-xml-4000")).toThrow("character U+0001 is not valid XML 1.0");
+  });
+
+  it("validates mixed BLOB and FILE columns in row order with the original path", () => {
+    const value: CanonicalValue = {
+      parameters: [],
+      datasets: [{
+        id: "d",
+        columns: [{ id: "a", index: 0, type: "b_l_o_b" }, { id: "b", index: 1, type: "STRING" }, { id: "c", index: 2, type: "file" }],
+        constColumns: [],
+        rows: [
+          { type: "N", values: { c: { state: "value", lexical: "bad" } } },
+          { type: "N", values: { a: { state: "value", lexical: "bad" } } },
+        ],
+      }],
+    };
+    const encode = () => encodeWire(value, "xplatform-xml-5000");
+    expect(encode).toThrow(expect.objectContaining({ class: "invalid-value", path: "value.datasets[0].rows[0].values.c" }));
+    value.datasets[0].rows[0].values.c.lexical = "YQ==";
+    expect(encode).toThrow(expect.objectContaining({ class: "invalid-value", path: "value.datasets[0].rows[1].values.a" }));
+  });
+
+  it("rejects duplicate XML ids even when the first is empty", () => {
+    const bytes = new TextEncoder().encode('<Root><Dataset id="" type="STRING" id="d"/></Root>');
+    expect(() => decodeWire(bytes, "xplatform-xml-5000")).toThrow('duplicate XML attribute "id"');
+  });
+
+  it("keeps Java hash collisions stable and escapes JSON control ranges", () => {
+    const value: CanonicalValue = {
+      parameters: [],
+      datasets: [{
+        id: "d",
+        columns: [{ id: "BB", index: 0, type: "STRING" }, { id: "Aa", index: 1, type: "STRING" }],
+        constColumns: [],
+        rows: [{ type: "N", values: {
+          BB: { state: "value", lexical: "한/\u007f\u2001😀" },
+          Aa: { state: "value", lexical: "tail" },
+        } }],
+      }],
+    };
+    const wire = new TextDecoder().decode(encodeWire(value, "nexacro-json-1.0"));
+    expect(wire).toContain('"BB":"한\\/\\u007F\\u2001😀","Aa":"tail"');
+  });
+
+  it("decodes a PlatformBinary subarray after a long row followed by a short row", () => {
+    const value: CanonicalValue = {
+      parameters: [],
+      datasets: [{
+        id: "d", columns: [{ id: "a", index: 0, type: "STRING" }], constColumns: [],
+        rows: [
+          { type: "N", orgRow: null, values: { a: { state: "value", lexical: "가".repeat(12000) } } },
+          { type: "N", orgRow: null, values: { a: { state: "value", lexical: "end" } } },
+        ],
+      }],
+    };
+    const bytes = encodeWire(value, "xplatform-binary-5000");
+    const padded = new Uint8Array(bytes.length + 5);
+    padded.set(bytes, 3);
+    expect(decodeWire(padded.subarray(3, -2), "xplatform-binary-5000").datasets[0].rows).toEqual(value.datasets[0].rows);
+    expect(() => decodeWire(padded.subarray(3, -3), "xplatform-binary-5000")).toThrow(WireCodecError);
+  });
+
   it("omits XML original rows when preservation is disabled", () => {
     const xml = '<Root xmlns="http://www.nexacroplatform.com/platform/dataset" version="4000"><Dataset id="d"><ColumnInfo><Column id="a" type="STRING"/></ColumnInfo><Rows><Row type="update"><Col id="a">new</Col><OrgRow><Col id="a">old</Col></OrgRow></Row><Row type="delete"><Col id="a">deleted</Col></Row></Rows></Dataset></Root>';
     const decoded = decodeWire(new TextEncoder().encode(xml), "nexacro-xml-4000", { strict: false, preserveRowState: false });

@@ -6,7 +6,7 @@ type XmlElement = {
   name: string;
   attributes: Record<string, string>;
   children: Array<XmlElement | string>;
-  selfClosing: boolean;
+  id: string | undefined;
 };
 
 const XML_NAMESPACES: Record<Extract<WireProfile, "nexacro-xml-4000" | "xplatform-xml-4000" | "xplatform-xml-5000">, readonly string[]> = {
@@ -22,6 +22,8 @@ function isXmlNameStart(code: number): boolean {
 function isXmlNameCharacter(code: number): boolean {
   return isXmlNameStart(code) || code >= 48 && code <= 57 || code === 45 || code === 46 || code === 58;
 }
+
+const EMPTY_ATTRIBUTES: Record<string, string> = Object.freeze(Object.create(null));
 
 class XmlParser {
   private position = 0;
@@ -94,19 +96,21 @@ class XmlParser {
     const elementPrefix = this.lastPrefix;
     let prefixes = inherited;
     let usedPrefixes: string[] | undefined;
-    const attributes: Record<string, string> = Object.create(null) as Record<string, string>;
+    // Most cells have only an id, so allocate a dictionary only for other attributes.
+    let id: string | undefined;
+    let attributes = EMPTY_ATTRIBUTES;
     while (true) {
       this.skipWhitespace();
       if (this.source.startsWith("/>", this.position)) {
         this.position += 2;
         checkPrefixes(elementPrefix, usedPrefixes, prefixes);
-        return { name, attributes, children: [], selfClosing: true };
+        return { name, attributes, children: [], id };
       }
       if (this.source[this.position] === ">") { this.position++; break; }
       const attribute = this.readName();
       if (this.lastPrefix === "xmlns") (prefixes = new Set(prefixes)).add(attribute);
       else if (this.lastPrefix) (usedPrefixes ||= []).push(this.lastPrefix);
-      if (Object.prototype.hasOwnProperty.call(attributes, attribute)) throw new Error(`duplicate XML attribute ${JSON.stringify(attribute)}`);
+      if (attribute === "id" ? id !== undefined : Object.prototype.hasOwnProperty.call(attributes, attribute)) throw new Error(`duplicate XML attribute ${JSON.stringify(attribute)}`);
       this.skipWhitespace();
       if (this.source[this.position++] !== "=") throw new Error(`attribute ${attribute} has no value`);
       this.skipWhitespace();
@@ -114,20 +118,25 @@ class XmlParser {
       if (quote !== '"' && quote !== "'") throw new Error(`attribute ${attribute} must be quoted`);
       const end = this.source.indexOf(quote, this.position);
       if (end < 0) throw new Error(`unterminated attribute ${attribute}`);
-      attributes[attribute] = decodeEntities(this.source.slice(this.position, end));
+      const value = decodeEntities(this.source.slice(this.position, end));
+      if (attribute === "id") id = value;
+      else {
+        if (attributes === EMPTY_ATTRIBUTES) attributes = Object.create(null) as Record<string, string>;
+        attributes[attribute] = value;
+      }
       this.position = end + 1;
     }
 
     checkPrefixes(elementPrefix, usedPrefixes, prefixes);
 
-    const children: Array<XmlElement | string> = [];
+    let children: Array<XmlElement | string> | undefined;
     while (this.position < this.source.length) {
       if (this.source.startsWith(`</`, this.position)) {
         this.position += 2;
         const closing = this.readName();
         this.skipWhitespace();
         if (this.source[this.position++] !== ">" || closing !== name) throw new Error(`unexpected closing element ${closing}`);
-        return { name, attributes, children, selfClosing: false };
+        return { name, attributes, children: children ?? [], id };
       }
       if (this.source.startsWith("<!--", this.position)) {
         const end = this.source.indexOf("-->", this.position + 4);
@@ -135,20 +144,21 @@ class XmlParser {
         this.position = end + 3;
         continue;
       }
+      let child: XmlElement | string;
       if (this.source.startsWith("<![CDATA[", this.position)) {
         const end = this.source.indexOf("]]>", this.position + 9);
         if (end < 0) throw new Error("unterminated CDATA section");
-        children.push(this.source.slice(this.position + 9, end));
+        child = this.source.slice(this.position + 9, end);
         this.position = end + 3;
-        continue;
-      }
-      if (this.source[this.position] === "<") children.push(this.readElement(prefixes));
+      } else if (this.source[this.position] === "<") child = this.readElement(prefixes);
       else {
         const end = this.source.indexOf("<", this.position);
         if (end < 0) throw new Error(`unclosed element ${name}`);
-        children.push(decodeEntities(this.source.slice(this.position, end)));
+        child = decodeEntities(this.source.slice(this.position, end));
         this.position = end;
       }
+      if (children) children.push(child);
+      else children = [child];
     }
     throw new Error(`unclosed element ${name}`);
   }
@@ -244,7 +254,8 @@ function xmlParameterType(type: string | undefined): string {
 }
 
 function xmlCell(value: string, type: string): CanonicalCell {
-  return decodeTypedCell(value === "" ? { state: "empty", lexical: "" } : { state: "value", lexical: value }, type);
+  const cell: CanonicalCell = { state: value === "" ? "empty" : "value", lexical: value };
+  return type === "STRING" ? cell : decodeTypedCell(cell, type);
 }
 
 function rowType(value: string): CanonicalRowType {
@@ -277,7 +288,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
       for (let index = 0; index < parameters.children.length; index++) {
         const parameter = parameters.children[index];
         if (typeof parameter === "string" || parameter.name !== "Parameter") continue;
-        const id = parameter.attributes.id || "";
+        const id = parameter.id || "";
         if (!id) throw new Error("Parameter.id is required");
         const type = xmlParameterType(parameter.attributes.type);
         const textValue = text(parameter);
@@ -301,11 +312,10 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
     }
     for (let datasetIndex = 0; datasetIndex < datasetElements.length; datasetIndex++) {
       const item = datasetElements[datasetIndex];
-      const id = item.attributes.id || "";
+      const id = item.id || "";
       if (!id) throw new Error("Dataset.id is required");
       const dataset: CanonicalDataset = { id, columns: [], constColumns: [], rows: [], saveType: undefined, wire: undefined };
       const constants = new Map<string, CanonicalCell>();
-      const columnById = new Map<string, CanonicalColumn>();
       // The type each value is converted by: the declared type as written.
       const wireTypes = new Map<string, string>();
       const info = firstElement(item, "ColumnInfo");
@@ -314,7 +324,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
         for (let definitionIndex = 0; definitionIndex < info.children.length; definitionIndex++) {
           const definition = info.children[definitionIndex];
           if (typeof definition === "string" || definition.name !== "Column" && definition.name !== "ConstColumn") continue;
-          const columnId = definition.attributes.id || "";
+          const columnId = definition.id || "";
           if (!columnId) throw new Error(`${definition.name}.id is required`);
           const type = xmlColumnType(definition.attributes.type);
           const wireTypeName = (definition.attributes.type || "").toUpperCase();
@@ -330,7 +340,6 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
               sumtext: undefined,
             };
             dataset.columns.push(column);
-            columnById.set(columnId, column);
           } else {
             dataset.constColumns.push({
               id: columnId,
@@ -344,7 +353,6 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
             // which they write themselves for a null BLOB constant.
             if (definition.attributes.value === undefined && type === "BLOB") throw new Error(`BLOB ConstColumn ${JSON.stringify(columnId)} has no value`);
             constants.set(columnId, definition.attributes.value === undefined ? { state: "null" } : xmlCell(definition.attributes.value, wireTypeName));
-            columnById.set(columnId, { id: columnId, type, index: combinedIndex });
           }
           combinedIndex++;
         }
@@ -356,7 +364,7 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
           const sourceRow = rows.children[rowIndex];
           if (typeof sourceRow === "string" || sourceRow.name !== "Row") continue;
           const type = rowType(sourceRow.attributes.type || "");
-          fill(columnById.size - sourceRow.children.length);
+          fill(wireTypes.size - sourceRow.children.length);
           const values: Record<string, CanonicalCell> = {};
           for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) values[dataset.columns[columnIndex].id] = { state: "null", lexical: undefined };
           for (let columnIndex = 0; columnIndex < dataset.constColumns.length; columnIndex++) {
@@ -367,23 +375,25 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
             const child = sourceRow.children[childIndex];
             if (typeof child === "string" || child.name === "OrgRow") continue;
             if (child.name === "Col") {
-              const column = columnById.get(child.attributes.id || "");
-              if (!column) throw new Error(`column ${JSON.stringify(child.attributes.id || "")} is not declared`);
-              values[column.id] = xmlCell(deepText(child), wireTypes.get(column.id) || "");
+              const id = child.id || "";
+              const wireType = wireTypes.get(id);
+              if (wireType === undefined) throw new Error(`column ${JSON.stringify(id)} is not declared`);
+              values[id] = xmlCell(deepText(child), wireType);
               continue;
             }
             for (let cellIndex = 0; cellIndex < child.children.length; cellIndex++) {
               const cell = child.children[cellIndex];
               if (typeof cell === "string" || cell.name !== "Col") continue;
-              const column = columnById.get(cell.attributes.id || "");
-              if (!column) throw new Error(`column ${JSON.stringify(cell.attributes.id || "")} is not declared`);
-              values[column.id] = xmlCell(deepText(cell), wireTypes.get(column.id) || "");
+              const id = cell.id || "";
+              const wireType = wireTypes.get(id);
+              if (wireType === undefined) throw new Error(`column ${JSON.stringify(id)} is not declared`);
+              values[id] = xmlCell(deepText(cell), wireType);
             }
           }
           let orgRow: CanonicalRow | null = null;
           const org = firstElement(sourceRow, "OrgRow");
           if (org && type === "U") {
-            fill(columnById.size - org.children.length);
+            fill(wireTypes.size - org.children.length);
             const saved: Record<string, CanonicalCell> = {};
             for (let columnIndex = 0; columnIndex < dataset.columns.length; columnIndex++) saved[dataset.columns[columnIndex].id] = { state: "null" };
             for (let constantIndex = 0; constantIndex < dataset.constColumns.length; constantIndex++) {
@@ -395,10 +405,11 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
             for (let cellIndex = 0; cellIndex < org.children.length; cellIndex++) {
               const cell = org.children[cellIndex];
               if (typeof cell === "string" || cell.name !== "Col") continue;
-              const column = columnById.get(cell.attributes.id || "");
-              if (!column) throw new Error(`org column ${JSON.stringify(cell.attributes.id || "")} is not declared`);
-              const value = xmlCell(deepText(cell), wireTypes.get(column.id) || "");
-              saved[column.id] = value;
+              const id = cell.id || "";
+              const wireType = wireTypes.get(id);
+              if (wireType === undefined) throw new Error(`org column ${JSON.stringify(id)} is not declared`);
+              const value = xmlCell(deepText(cell), wireType);
+              saved[id] = value;
               if (value.state !== "null") meaningful = true;
             }
             if (meaningful) orgRow = { type: "O", orgRow: null, values: saved };
@@ -416,6 +427,8 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
   }
 }
 
+const XML_SPECIAL = /[&<>"'\x00-\x20]/;
+
 /**
  * Escapes like the drivers' XmlCodec. XPLATFORM writes every character below
  * U+0020 as a decimal reference and a space as &#32;; Nexacro escapes only
@@ -424,21 +437,24 @@ export function decodeXmlWire(source: string, profile: "nexacro-xml-4000" | "xpl
  * back, so they are rejected.
  */
 function escapeXml(value: string, xplatform: boolean): string {
+  if (!XML_SPECIAL.test(value)) return value;
   let out = "";
+  let start = 0;
   for (let index = 0; index < value.length; index++) {
-    const character = value[index];
     const code = value.charCodeAt(index);
-    if (character === "&") out += "&amp;";
-    else if (character === "<") out += "&lt;";
-    else if (character === ">") out += "&gt;";
-    else if (character === '"') out += "&quot;";
-    else if (character === "'") out += "&apos;";
-    else if (character === " ") out += xplatform ? "&#32;" : " ";
-    else if (code < 0x20 && xplatform) out += `&#${code};`;
-    else if (code < 0x20 && character !== "\t" && character !== "\n" && character !== "\r") throw new WireCodecError("invalid-value", `character U+${code.toString(16).toUpperCase().padStart(4, "0")} is not valid XML 1.0`, "value");
-    else out += character;
+    let escaped: string;
+    if (code === 38) escaped = "&amp;";
+    else if (code === 60) escaped = "&lt;";
+    else if (code === 62) escaped = "&gt;";
+    else if (code === 34) escaped = "&quot;";
+    else if (code === 39) escaped = "&apos;";
+    else if (code <= 32 && xplatform) escaped = `&#${code};`;
+    else if (code < 32 && code !== 9 && code !== 10 && code !== 13) throw new WireCodecError("invalid-value", `character U+${code.toString(16).toUpperCase().padStart(4, "0")} is not valid XML 1.0`, "value");
+    else continue;
+    out += value.slice(start, index) + escaped;
+    start = index + 1;
   }
-  return out;
+  return start === 0 ? value : out + value.slice(start);
 }
 
 function columnSize(size: string | undefined, type: string): string {
