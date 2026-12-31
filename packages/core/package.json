@@ -1,7 +1,7 @@
 {
   "name": "@xapi-js/core",
   "type": "module",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,7 +16,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
-    "benchmark": "node test/performance.test.mjs",
+    "benchmark": "node test/benchmark.mjs",
     "prepublishOnly": "pnpm build"
   },
   "files": [
