@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { javaBigDecimal, javaFloating, javaInteger } from "../src/java-scalar";
 
+it("normalizes integers around the nine-character cutoff", () => {
+  const inputs = ["0", "999999999", "-99999999", "1000000000", "-100000000", "-0", "+1", "01"];
+  for (let index = 0; index < inputs.length; index++) {
+    const source = inputs[index];
+    const expected = BigInt(source).toString();
+    expect(javaInteger(source, 32)).toBe(expected);
+    expect(javaInteger(source, 64)).toBe(expected);
+  }
+  expect(javaInteger("2147483648", 32)).toBe("0");
+  expect(javaInteger("2147483648", 64)).toBe("2147483648");
+});
+
 describe("java-scalar with hostile input", () => {
   it("reads integers with huge exponents without computing the power", () => {
     for (const bits of [32, 64] as const) {

@@ -6,6 +6,7 @@
  * the results.
  */
 
+const CANONICAL_INTEGER = /^(?:0|-?[1-9]\d*)$/;
 const JAVA_INTEGER = /^[+-]?\d+$/;
 const JAVA_HEX_INT = /^[+-]?[0-9a-fA-F]+$/;
 const JAVA_BIG_DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
@@ -58,6 +59,8 @@ function parseJavaBigDecimal(value: string): { unscaled: bigint; scale: number }
 /** StringTypeConverter.toInt (32 bits) or toLong (64 bits) as a decimal string. */
 export function javaInteger(source: string, bits: 32 | 64): string {
   if (source === "") return "0";
+  // Nine characters including any sign always fit both integer widths.
+  if (typeof source === "string" && source.length <= 9 && CANONICAL_INTEGER.test(source)) return source;
   const value = removeGroupingSeparator(javaTrimIfSpace(source));
   if (!value.includes(".")) {
     if (bits === 32 && (value.startsWith("0x") || value.startsWith("0X"))) {

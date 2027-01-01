@@ -1,6 +1,15 @@
 import { Dataset, decodeRoot, decodeWire, decodeXapiWire, encodeRoot, encodeWire, encodeXapiWire, WireCodecError, xapi, XapiRoot } from "../src";
 import type { CanonicalValue } from "../src";
+import { defaultType } from "../src/wire-common";
 import { describe, expect, it } from "vitest";
+
+it("preserves canonical wire types and normalizes other names", () => {
+  expect(defaultType("BIGDECIMAL")).toBe("BIGDECIMAL");
+  expect(defaultType("big_decimal")).toBe("BIGDECIMAL");
+  expect(defaultType("constructor")).toBe("CONSTRUCTOR");
+  expect(defaultType("")).toBe("STRING");
+  expect(defaultType()).toBe("STRING");
+});
 
 describe("XapiRoot wire bridge", () => {
   it("round-trips typed operation values through JSON and zlib transport", () => {

@@ -19,6 +19,7 @@ export function emptyValue(): CanonicalValue {
 }
 
 export function defaultType(type?: string): string {
+  if (typeof type === "string" && KNOWN_TYPES[type] === true) return type;
   const upper = (type || "STRING").toUpperCase();
   return upper.indexOf("_") < 0 ? upper : upper.replace(/_/g, "");
 }
